@@ -1,0 +1,12 @@
+    &lt;manifest xmlns:android="http://schemas.android.com/apk/res/android"&gt;
+     &lt;uses-permission android:name="android.permission.INTERNET"/&gt;
+     &lt;uses-permission android:name="android.permission.FOREGROUND_SERVICE"/&gt;
+     &lt;uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/&gt;
+     &lt;application android:allowBackup="false" android:label="ASTRA AD SHIELD" android:theme="@android:style/Theme.Material.Light.NoActionBar"&gt;
+      &lt;activity android:name=".MainActivity" android:exported="true"&gt;&lt;intent-filter&gt;&lt;action android:name="android.intent.action.MAIN"/&gt;&lt;category android:name="android.intent.category.LAUNCHER"/&gt;&lt;/intent-filter&gt;&lt;/activity&gt;
+      &lt;service android:name=".ShieldVpnService" android:permission="android.permission.BIND_VPN_SERVICE" android:exported="false" android:foregroundServiceType="specialUse"&gt;
+       &lt;intent-filter&gt;&lt;action android:name="android.net.VpnService"/&gt;&lt;/intent-filter&gt;
+       &lt;property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="On-device DNS filtering"/&gt;
+      &lt;/service&gt;
+     &lt;/application&gt;
+    &lt;/manifest&gt;
