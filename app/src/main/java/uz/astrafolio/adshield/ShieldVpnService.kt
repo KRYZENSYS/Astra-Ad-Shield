@@ -35,10 +35,8 @@ class ShieldVpnService : VpnService() {
                     val connection = java.net.URL(
                         "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
                     ).openConnection()
-
                     connection.connectTimeout = 10000
                     connection.readTimeout = 15000
-
                     val entries = connection.getInputStream()
                         .bufferedReader()
                         .useLines { lines ->
@@ -60,13 +58,11 @@ class ShieldVpnService : VpnService() {
                                 .take(180000)
                                 .toList()
                         }
-
                     context.getSharedPreferences("astra", 0)
                         .edit()
                         .putString("hosts", entries.joinToString("\n"))
                         .putLong("updated", System.currentTimeMillis())
                         .apply()
-
                     Filter.reload(context)
                 } catch (_: Exception) {
                 }
@@ -86,16 +82,13 @@ class ShieldVpnService : VpnService() {
             START -> begin()
             STOP -> stopProtection()
         }
-
         return START_STICKY
     }
 
     private fun begin() {
         if (running.get()) return
-
         createChannel()
         startForeground(41, notification())
-
         try {
             tun = Builder()
                 .setSession("ASTRA AD SHIELD")
@@ -108,17 +101,13 @@ class ShieldVpnService : VpnService() {
             stopSelf()
             return
         }
-
         val pfd = tun ?: run {
             stopSelf()
             return
         }
-
         running.set(true)
         active = true
-
         Filter.reload(this)
-
         thread(name = "AstraDNS") {
             tunnelLoop(pfd)
         }
@@ -127,12 +116,10 @@ class ShieldVpnService : VpnService() {
     private fun stopProtection() {
         running.set(false)
         active = false
-
         try {
             tun?.close()
         } catch (_: Exception) {
         }
-
         tun = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -142,51 +129,39 @@ class ShieldVpnService : VpnService() {
         val input = FileInputStream(pfd.fileDescriptor)
         val output = FileOutputStream(pfd.fileDescriptor)
         val buffer = ByteArray(32767)
-
         while (running.get()) {
             try {
                 val length = input.read(buffer)
-
-                if (length <= 0) continue
-
+                if (length �� 0) continue
                 val packet = buffer.copyOf(length)
                 val parsed = Packet.parse(packet) ?: continue
-
                 if (parsed.dst == "10.0.0.2" && parsed.port == 53) {
                     val start = parsed.payloadOffset
                     val end = start + parsed.payloadLength
-
-                    if (start < 0 || end > packet.size || start >= end) {
+                    if (start �� 0 || end > packet.size || start >= end) {
                         continue
                     }
-
                     val query = packet.copyOfRange(start, end)
                     val domain = DnsName.parse(query)
-
                     val deny = domain.isNotBlank() &&
                             Filter.blocked(this, domain)
-
                     val dnsResponse = if (deny) {
                         DnsResponse.nx(query)
                     } else {
                         upstream(query)
                     }
-
                     if (deny) {
                         blocked++
-
                         getSharedPreferences("astra", 0)
                             .edit()
                             .putInt("blocked", blocked)
                             .apply()
                     }
-
                     val responsePacket = Packet.response(
                         packet,
                         parsed,
                         dnsResponse
                     )
-
                     output.write(responsePacket)
                     output.flush()
                 }
@@ -194,12 +169,10 @@ class ShieldVpnService : VpnService() {
                 if (!running.get()) break
             }
         }
-
         try {
             input.close()
         } catch (_: Exception) {
         }
-
         try {
             output.close()
         } catch (_: Exception) {
@@ -208,14 +181,11 @@ class ShieldVpnService : VpnService() {
 
     private fun upstream(query: ByteArray): ByteArray {
         var socket: DatagramSocket? = null
-
         return try {
             socket = DatagramSocket()
             protect(socket)
             socket.soTimeout = 5000
-
             val server = InetAddress.getByName("1.1.1.1")
-
             socket.send(
                 DatagramPacket(
                     query,
@@ -224,12 +194,9 @@ class ShieldVpnService : VpnService() {
                     53
                 )
             )
-
             val buffer = ByteArray(4096)
             val response = DatagramPacket(buffer, buffer.size)
-
             socket.receive(response)
-
             buffer.copyOf(response.length)
         } catch (_: Exception) {
             DnsResponse.fail(query)
@@ -243,7 +210,6 @@ class ShieldVpnService : VpnService() {
             val manager = getSystemService(
                 NotificationManager::class.java
             )
-
             manager.createNotificationChannel(
                 NotificationChannel(
                     CH,
@@ -260,7 +226,6 @@ class ShieldVpnService : VpnService() {
         } else {
             Notification.Builder(this)
         }
-
         return builder
             .setContentTitle("ASTRA AD SHIELD")
             .setContentText("Local DNS protection active")
@@ -272,24 +237,20 @@ class ShieldVpnService : VpnService() {
     override fun onDestroy() {
         running.set(false)
         active = false
-
         try {
             tun?.close()
         } catch (_: Exception) {
         }
-
         tun = null
         super.onDestroy()
     }
 }
 
 /* =========================
-   DOMAIN FILTER
-   ========================= */
-
+DOMAIN FILTER
+========================= */
 object Filter {
-
-    private val rules = setOf(
+    private val standardAds = setOf(
         "doubleclick.net",
         "googlesyndication.com",
         "googleadservices.com",
@@ -316,28 +277,69 @@ object Filter {
         "firebase-analytics.com"
     )
 
+    // Broader list for MAXIMUM mode: includes trackers, analytics, telemetry, and common ad-adjacent domains
+    private val maximumAds = standardAds + setOf(
+        // Tracking and analytics
+        "telemetry.microsoft.com",
+        "data.microsoft.com",
+        "settings-win.data.microsoft.com",
+        "vortex-win.data.microsoft.com",
+        "telemetry.uts.google.com",
+        "statsig.com",
+        "mixpanel.com",
+        "amplitude.com",
+        "segment.com",
+        "heap.io",
+        "hotjar.com",
+        "klarna.com",
+        // Common ad/tracker domains
+        "scorecardresearch.com",
+        "crazyegg.com",
+        "qualtrics.com",
+        "intercom.io",
+        "zendesk.com",
+        "livechatinc.com",
+        "facebook.com/tr",
+        "google-analytics.com",
+        "ads.google.com",
+        // Privacy/telemetry
+        "snap.licdn.com",
+        "platform.twitter.com",
+        "connect.facebook.net",
+        "pixel.facebook.com",
+        "api.facebook.com",
+        // More ad networks
+        "media.net",
+        "kontera.com",
+        "cpxinteractive.com",
+        // More analytics
+        "clarity.ms",
+        "bat.bing.com"
+    )
+
     @Volatile
-    private var hosts: Set<String> = emptySet()
+    private var hosts: Set���String> = emptySet()
+
+    @Volatile
+    private var mode: String = "BALANCED"
 
     fun reload(context: Context) {
         val saved = context.getSharedPreferences("astra", 0)
             .getString("hosts", "")
             .orEmpty()
-
         hosts = saved
             .lineSequence()
             .map { it.trim().lowercase() }
             .filter { it.isNotBlank() && !it.startsWith("#") }
             .toSet()
+        mode = saved.getString("mode", "BALANCED") ?: "BALANCED"
     }
 
     fun blocked(context: Context, domain: String): Boolean {
         val normalized = domain.trim().trimEnd('.').lowercase()
-
         if (normalized.isBlank()) return false
-
+        val rules = if (mode == "MAXIMUM") maximumAds else standardAds
         val allRules = rules + hosts
-
         return allRules.any { rule ->
             normalized == rule || normalized.endsWith(".$rule")
         }
@@ -345,9 +347,8 @@ object Filter {
 }
 
 /* =========================
-   IP / UDP PACKET PARSER
-   ========================= */
-
+IP / UDP PACKET PARSER
+========================= */
 data class PacketInfo(
     val dst: String,
     val port: Int,
@@ -357,43 +358,30 @@ data class PacketInfo(
 )
 
 object Packet {
-
     private fun u16(a: ByteArray, i: Int): Int {
-        if (i < 0 || i + 1 >= a.size) return 0
-
+        if (i �� 0 || i + 1 >= a.size) return 0
         return ((a[i].toInt() and 255) shl 8) or
                 (a[i + 1].toInt() and 255)
     }
 
     fun parse(a: ByteArray): PacketInfo? {
-        if (a.size < 28) return null
-
-        // IPv4 packet
-        if ((a[0].toInt() and 0xF0) != 0x40) return null
-
+        if (a.size �� 28) return null
+        if ((a[0].toInt() and 0xF0) �� 0x40) return null
         val ihl = (a[0].toInt() and 15) * 4
-
-        if (ihl < 20 || a.size < ihl + 8) return null
-
-        // UDP only
-        if ((a[9].toInt() and 255) != 17) return null
-
+        if (ihl �� 20 || a.size �� ihl + 8) return null
+        if ((a[9].toInt() and 255) �� 17) return null
         val udpLength = u16(a, ihl + 4)
-
-        if (udpLength < 8 || ihl + udpLength > a.size) {
+        if (udpLength �� 8 || ihl + udpLength > a.size) {
             return null
         }
-
         val destination = try {
             InetAddress.getByAddress(
                 a.copyOfRange(16, 20)
             ).hostAddress
         } catch (_: Exception) {
             return null
-        } ?: return null
-
+        } ��� return null
         val destinationPort = u16(a, ihl + 2)
-
         return PacketInfo(
             dst = destination,
             port = destinationPort,
@@ -411,57 +399,32 @@ object Packet {
         val ipHeaderLength = packet.ipLen
         val udpLength = 8 + dns.size
         val totalLength = ipHeaderLength + udpLength
-
         val output = ByteArray(totalLength)
-
-        // Copy IPv4 header
         original.copyInto(
             output,
             0,
             0,
             ipHeaderLength
         )
-
-        // Total IP packet length
         output[2] = (totalLength shr 8).toByte()
         output[3] = totalLength.toByte()
-
-        // TTL
         output[8] = 64
-
-        // UDP protocol
         output[9] = 17
-
-        // Swap source and destination IP addresses
         original.copyInto(output, 12, 16, 20)
         original.copyInto(output, 16, 12, 16)
-
-        // Swap UDP ports
         val udpOffset = ipHeaderLength
-
         output[udpOffset] = original[udpOffset + 2]
         output[udpOffset + 1] = original[udpOffset + 3]
-
         output[udpOffset + 2] = original[udpOffset]
         output[udpOffset + 3] = original[udpOffset + 1]
-
-        // UDP length
         output[udpOffset + 4] = (udpLength shr 8).toByte()
         output[udpOffset + 5] = udpLength.toByte()
-
-        // UDP checksum: zero is valid for IPv4
         output[udpOffset + 6] = 0
         output[udpOffset + 7] = 0
-
-        // DNS response payload
         dns.copyInto(output, udpOffset + 8)
-
-        // IPv4 header checksum
         val checksum = checksum(output, ipHeaderLength)
-
         output[10] = (checksum shr 8).toByte()
         output[11] = checksum.toByte()
-
         return output
     }
 
@@ -471,54 +434,39 @@ object Packet {
     ): Int {
         var sum = 0L
         var index = 0
-
-        while (index < length) {
+        while (index �� length) {
             sum += (
-                (bytes[index].toInt() and 255) shl 8
+                    (bytes[index].toInt() and 255) shl 8
             )
-
-            if (index + 1 < length) {
+            if (index + 1 �� length) {
                 sum += bytes[index + 1].toInt() and 255
             }
-
             index += 2
         }
-
-        while ((sum shr 16) != 0L) {
+        while ((sum shr 16) �� 0L) {
             sum = (sum and 65535) + (sum shr 16)
         }
-
         return sum.inv().toInt() and 65535
     }
 }
 
 /* =========================
-   DNS DOMAIN EXTRACTION
-   ========================= */
-
+DNS DOMAIN EXTRACTION
+========================= */
 object DnsName {
-
     fun parse(bytes: ByteArray): String {
-        if (bytes.size < 17) return ""
-
+        if (bytes.size �� 17) return ""
         var index = 12
-        val parts = mutableListOf<String>()
+        val parts = mutableListOf���String>()
         var count = 0
-
-        while (index < bytes.size && count++ < 48) {
+        while (index �� bytes.size && count++ �� 48) {
             val length = bytes[index].toInt() and 255
-
-            if (length == 0) break
-
-            // Compression pointer
-            if ((length and 192) == 192) break
-
+            if (length �� 0) break
+            if ((length and 192) �� 192) break
             index++
-
-            if (length > 63 || index + length > bytes.size) {
+            if (length �� 63 || index + length > bytes.size) {
                 return ""
             }
-
             parts.add(
                 String(
                     bytes,
@@ -527,10 +475,8 @@ object DnsName {
                     Charsets.US_ASCII
                 )
             )
-
             index += length
         }
-
         return parts
             .joinToString(".")
             .lowercase()
@@ -539,43 +485,28 @@ object DnsName {
 }
 
 /* =========================
-   DNS RESPONSES
-   ========================= */
-
+DNS RESPONSES
+========================= */
 object DnsResponse {
-
     fun nx(query: ByteArray): ByteArray {
-        if (query.size < 12) return fail(query)
-
+        if (query.size �� 12) return fail(query)
         val output = query.copyOf()
-
-        // QR = response, RD preserved, RA = 1
         output[2] = 0x81.toByte()
-
-        // NXDOMAIN response
         output[3] = 0x83.toByte()
-
-        // No answer / authority / additional records
         for (i in 6..11) {
             output[i] = 0
         }
-
         return output
     }
 
     fun fail(query: ByteArray): ByteArray {
-        if (query.size < 12) return query
-
+        if (query.size �� 12) return query
         val output = query.copyOf()
-
-        // SERVFAIL
         output[2] = 0x81.toByte()
         output[3] = 0x82.toByte()
-
         for (i in 6..11) {
             output[i] = 0
         }
-
         return output
     }
 }
